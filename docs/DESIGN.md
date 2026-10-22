@@ -67,7 +67,9 @@ Requirements in this section are written in [EARS](https://alistairmavin.com/ear
 
 Prose that is not a requirement (rationale, background, the podman flag table) is kept as written and does not carry an ID.
 
-The section is organized as: the requirements (below, through [Standalone limits](#standalone-limits)), then [Acceptance criteria](#acceptance-criteria), [Examples](#examples), [Constraints](#constraints) and [Out of scope](#out-of-scope).
+A requirement tagged **[TBC: …]** depends on a spike or decision in EA4-352 that is not finished. It states the current best reading and may change. Each tag is closed by an item under [Open questions](#open-questions).
+
+The section is organized as: the requirements (below, through [Standalone limits](#standalone-limits)), then [Open questions](#open-questions), [Acceptance criteria](#acceptance-criteria), [Examples](#examples), [Constraints](#constraints) and [Out of scope](#out-of-scope).
 
 * **LIM-1** The system shall not allow a user to change their resource totals, their app count maximum, or anything that sets them.
 * **LIM-2** The system shall let a user choose, within their total, how much each of their apps gets.
@@ -133,7 +135,7 @@ Memory amounts are in MiB (1,048,576 bytes), the unit podman’s `m` suffix and 
 
 **Build containers.** An app is built in a separate, temporary container that needs far more than the app does while running.
 
-* **LIM-RES-20** The system shall not count the resources of a build container toward a user’s usage.
+* **LIM-RES-20** [TBC: open question 4] The system shall not count the resources of a build container toward a user’s usage. Builds run in the account’s slice (LIM-ENF-18), so their memory does count against any limit set on that slice (open question 3).
 * **LIM-RES-21** The system shall limit each build container to a fixed cap that the user cannot change.
 * **LIM-RES-32** The system shall run at most one build container per user at a time, so that the memory a user’s builds can use is bounded by one build cap, not by the number of apps.
 * **LIM-RES-33** If a user requests a deploy while one of their build containers is running, then the system shall refuse the deploy, before reserving any allocation or app slot, and return the error category `build_in_progress`.
@@ -168,6 +170,10 @@ Memory amounts are in MiB (1,048,576 bytes), the unit podman’s `m` suffix and 
 * **LIM-RES-30** The [API](#api) shall use the `error_category` and `error_limit` values in the table above, and shall not rename them once released.
 * **LIM-RES-31** The system shall keep returning `limit_exceeded` as the `error_category` for an app count refusal, as it does today, so clients that match on it keep working, and shall add `error_limit` without changing that category.
 
+#### Account slice
+
+Containers are root-owned system units that run as the account (`User=`), not services of a per-user systemd manager. Without a grouping, each would sit in the shared `system.slice` and nothing would tie an account’s containers together. Each account therefore gets one slice, `eapodman<uid>.slice`. The name has no dash because a dash in a slice name nests it under its prefix, and a nested slice’s `memory.low` is capped by the protection of its unprotected parents. A nested `ea-podman.slice` parent, with root keeping its `MemoryLow` at the sum of the account floors, is the alternative (open question 1).
+
 #### Podman flags
 
 | Limit | Podman flag | cgroup v2 | cgroup v1 |
@@ -178,17 +184,17 @@ Memory amounts are in MiB (1,048,576 bytes), the unit podman’s `m` suffix and 
 | Hard CPU | `--cpus` (shorthand for `--cpu-period` + `--cpu-quota`) | `cpu.max` — ceiling on CPU time | `cpu.cfs_quota_us` / `cpu.cfs_period_us` — ceiling on CPU time |
 | Soft CPU (CPU weight) | `--cpu-shares` | `cpu.weight` - relative priority, converted from shares | `cpu.shares` - relative priority, default 1024 |
 
-* **LIM-ENF-1** When the system starts an app container, it shall apply the app’s limits for each resource whose limits can be enforced (LIM-ENF-4), using the podman flags in the table above.
-* **LIM-ENF-2** When the system applies a hard memory limit, it shall set `--memory-swap` equal to `--memory` where swap can be limited, meaning the user’s service manager has a `memory.swap.max` file. Where swap cannot be limited, the system shall pass `--memory` alone and note that swap is not capped, because podman refuses to start a container that is given `--memory-swap` without swap accounting.
-* **LIM-ENF-3** Where soft memory limits can be enforced (LIM-ENF-4), the system shall set `MemoryLow` on the account’s user slice, matching the user’s soft memory total.
-* **LIM-ENF-4** Where the host uses cgroup v2, the system shall treat a resource’s limits as enforceable when the controller for it is delegated to the user’s service manager (`user@<uid>.service`): the memory controller for Memory limits, the cpu controller for CPU limits (the hard limit and the weight). Soft memory limits are enforceable only when, in addition, the cgroup2 mount has `memory_recursiveprot`, because that is what lets the floor set on the user slice (LIM-ENF-3) reach containers below the intermediate cgroups. The system shall enforce limits that are enforceable and report each of hard memory, soft memory and CPU as enforced or not.
+* **LIM-ENF-1** [TBC: open question 6] When the system starts an app container, it shall apply the app’s limits for each resource whose limits can be enforced (LIM-ENF-4), using the podman flags in the table above.
+* **LIM-ENF-2** [TBC: open question 7] When the system applies a hard memory limit, it shall set `--memory-swap` equal to `--memory` where swap can be limited, meaning the container’s cgroup under the account’s slice has a `memory.swap.max` file. Where swap cannot be limited, the system shall pass `--memory` alone and note that swap is not capped, because podman refuses to start a container that is given `--memory-swap` without swap accounting.
+* **LIM-ENF-3** [TBC: open question 2] Where soft memory limits can be enforced (LIM-ENF-4), the system shall set `MemoryLow` on the account’s slice, `eapodman<uid>.slice` (LIM-ENF-18), through the root-only slice action (LIM-ENF-19), matching the user’s soft memory total. The floor used to be set on `user-<uid>.slice`; it moves to the account’s slice.
+* **LIM-ENF-4** [TBC: open question 1] Where the host uses cgroup v2, the system shall treat a resource’s limits as enforceable when the controller for it is delegated to the account’s slice (`eapodman<uid>.slice`): the memory controller for Memory limits, the cpu controller for CPU limits (the hard limit and the weight). Soft memory limits are enforceable only when, in addition, the cgroup2 mount has `memory_recursiveprot`, because that is what lets the floor set on the account’s slice (LIM-ENF-3) reach containers below any intermediate cgroups. Whether that clause still holds for a top-level slice, and for a nested one, is to be confirmed. The system shall enforce limits that are enforceable and report each of hard memory, soft memory and CPU as enforced or not.
 * **LIM-ENF-4a** If a limit cannot be enforced, then the system shall not pass its flags, because podman ignores them with a warning on every start: `--memory` and `--memory-swap` for hard memory, `--memory-reservation` and `MemoryLow` for soft memory, and `--cpus` and `--cpu-shares` for CPU. A `--cpu-shares` value the user set in their own `ea-podman.json` is theirs and stays (LIM-RES-41); where the cpu controller is not delegated, podman ignores it with a warning.
 * **LIM-ENF-5** If a config the account controls contains any of the flags below, then ea-podman shall reject it (this is ea-podman’s work, tracked in CPANEL-57893, not the Web Apps plugin’s), because they bypass the caps or set limits the admin didn’t. `--cpu-shares` and `-c` are deliberately not in this list (LIM-RES-41):
   * `--memory`, `--memory-swap`, `--memory-reservation`
   * `--cpus`, `--cpu-period`, `--cpu-quota`
   * `--cgroup-parent`, `--cgroups=disabled`
 * **LIM-ENF-6** If a resource’s limits cannot be enforced on the host (see LIM-ENF-4), then the system shall still apply all totals, allocation checks, and app count checks, and shall report that resource as not enforced.
-* **LIM-ENF-7** If a limit cannot be enforced on the host, then the system shall warn the administrator in WHM, naming that limit (hard memory, soft memory or CPU), that it is not enforced, that a running app can use more than its allocation, and what is required for enforcement: cgroup v2 with the controller for it delegated, and for soft memory also `memory_recursiveprot`.
+* **LIM-ENF-7** [TBC: open question 1] If a limit cannot be enforced on the host, then the system shall warn the administrator in WHM, naming that limit (hard memory, soft memory or CPU), that it is not enforced, that a running app can use more than its allocation, and what is required for enforcement: cgroup v2 with the controller for it delegated to the account’s slice, and for soft memory also `memory_recursiveprot`.
 * **LIM-ENF-8** While neither Memory limits nor CPU limits can be enforced on the host and an administrator has not explicitly acknowledged that, the system shall treat Web Apps as unavailable on the server. While at least one of them can be enforced, the system shall treat Web Apps as available and shall still warn under LIM-ENF-7.
 * **LIM-ENF-9** The [API](#api) shall report, for each of hard memory, soft memory and CPU, in a machine-readable field, whether that limit is enforced, so that [UIs](#ui) and [MCPs](#mcp) can tell their users.
 * **LIM-ENF-10** The warning in LIM-ENF-7 shall link to a public-facing documentation page that describes the limitations of cgroup v1 hosts and the ways to move to cgroup v2, including the CloudLinux LVE alternative for account-wide limits.
@@ -198,19 +204,24 @@ Memory amounts are in MiB (1,048,576 bytes), the unit podman’s `m` suffix and 
 * **LIM-ENF-14** While limits can be enforced for at least one resource (LIM-ENF-4), the system shall ignore the acknowledgement; if enforcement is later lost for both, the stored acknowledgement shall apply again without a new prompt.
 * **LIM-ENF-15** While Web Apps is unavailable under LIM-ENF-8, the system shall refuse Web Apps API calls and [UIs](#ui) and [MCPs](#mcp) shall hide the feature, and the system shall not stop apps that are already running.
 * **LIM-ENF-16** When a change to a deployed app’s CPU weight through the [API](#api) is accepted, the system shall remove every `--cpu-shares` and `-c` entry from the container’s recorded start arguments, including one the user added, write a single `--cpu-shares` entry with the new value, so that a recreate keeps it, and shall apply it to the running container with `podman update --cpu-shares` where CPU limits can be enforced (LIM-ENF-4). If the live update fails, the weight takes effect at the next recreate, and the system shall report that it has not yet taken effect.
-* **LIM-ENF-17** When a change to a deployed app’s hard memory, soft memory or hard CPU is accepted (LIM-RES-11), the system shall record it and shall apply it when the container is next recreated from its recorded start arguments, and shall not apply it to the running container. The system shall report that the change has not yet taken effect. A plain stop and start of the same container does not count as a recreate.
+* **LIM-ENF-17** [TBC: open question 3] When a change to a deployed app’s hard memory, soft memory or hard CPU is accepted (LIM-RES-11), the system shall record it and shall apply it when the container is next recreated from its recorded start arguments, and shall not apply it to the running container. The system shall report that the change has not yet taken effect. A plain stop and start of the same container does not count as a recreate. This rule is for per-container flags. If account totals are enforced as slice limits (open question 3), a change to a total applies to the slice at once and this rule does not apply to it.
+* **LIM-ENF-18** The system shall run an account’s container units, its anchor unit and the plugin’s build containers in the account’s slice, `eapodman<uid>.slice`, with a name that has no dash.
+* **LIM-ENF-19** The system shall set slice properties (`MemoryLow`, `MemoryMax`, `CPUQuota`, `TasksMax`) only as root, through ea-podman’s `SLICE_SET` admin action. The action shall accept only those four properties with validated values, shall derive the slice name from `getpwnam`, and shall not be callable by the account.
+* **LIM-ENF-20** When an account is removed, including through the deleted-user path, the system shall remove the slice’s persisted properties in `/etc/systemd/system.control/eapodman<uid>.slice.d/`, so that a reused uid cannot inherit the old account’s limits.
 
 **Swap.** `--memory-swap` is set equal to `--memory` so a container cannot use swap beyond its memory cap; otherwise podman allows up to twice the cap in total. It requires kernel swap accounting, on cgroup v1 and on v2; where it is unavailable, swap cannot be limited, and Memory limits are still enforced for memory itself.
 
 **Hard limits** are absolute amounts, so summing them against a user’s total means exactly what it says, on either cgroup version.
 
-**Soft memory** protection is hierarchical on cgroup v2: a container’s `memory.low` is effective only up to the protection set on its parent cgroups. Enforcement therefore sets a root-side floor (`MemoryLow`) on the account’s user slice, matching the user’s soft total. That floor reaches the containers below the intermediate cgroups only where the cgroup2 mount has `memory_recursiveprot`, which can be read from `/proc/self/mountinfo`. On cgroup v1, the soft limit protects nothing; the kernel only uses it under system-wide memory pressure, reclaiming first from cgroups furthest over their soft limit.
+**Soft memory** protection is hierarchical on cgroup v2: a container’s `memory.low` is effective only up to the protection set on its parent cgroups. Enforcement therefore sets a root-side floor (`MemoryLow`) on the account’s slice (`eapodman<uid>.slice`), matching the user’s soft total. That floor reaches containers below any intermediate cgroups only where the cgroup2 mount has `memory_recursiveprot`, which can be read from `/proc/self/mountinfo`. **[TBC: open questions 1 and 2]** The floor is meant to protect the account’s containers as a group. Whether it does under memory pressure is not yet shown, for a top-level or a nested slice, and neither is whether the floor set on `user-<uid>.slice` before EA4-352 ever protected anything (`user.slice` has no `MemoryLow` by default). If it did not, the claim in this paragraph about what the floor protects must be corrected, not only renamed. On cgroup v1, the soft limit protects nothing; the kernel only uses it under system-wide memory pressure, reclaiming first from cgroups furthest over their soft limit.
 
-**Soft CPU** is a ratio, not an amount, on either cgroup version (`--cpu-shares`, `cpu.weight` on v2, `cpu.shares` on v1). Shares only divide contested CPU among siblings in the same parent cgroup, so a rootless container’s weight ranks a user’s apps, and their build container, against each other, and only while they compete for CPU. A stopped app drops out of the ranking. A weight is therefore not a guarantee of any amount of CPU, and it gives no protection from other accounts. Summing shares against a total does not correspond to a quantity of CPU, so a weight has no total, and the user picks one of five fixed values instead of a raw share number (LIM-RES-35, LIM-RES-37). Like hard CPU, a weight applies only where the cpu controller is delegated (LIM-ENF-4). A user who needs a finer value than the five names can set `--cpu-shares` in their own `ea-podman.json`. It is passed unchanged, applies at the next recreate, and is reported as `custom` (LIM-RES-40, LIM-RES-41). This is an advanced option and is documented as such.
+**Soft CPU** is a ratio, not an amount, on either cgroup version (`--cpu-shares`, `cpu.weight` on v2, `cpu.shares` on v1). Shares only divide contested CPU among siblings in the same parent cgroup. An account’s containers and its builds all run in its slice (LIM-ENF-18), so they are siblings, and a container’s weight ranks a user’s apps, and their build container, against each other, and only while they compete for CPU. Without the slice they would compete across accounts and system services. A stopped app drops out of the ranking. A weight is therefore not a guarantee of any amount of CPU, and it gives no protection from other accounts. Summing shares against a total does not correspond to a quantity of CPU, so a weight has no total, and the user picks one of five fixed values instead of a raw share number (LIM-RES-35, LIM-RES-37). Like hard CPU, a weight applies only where the cpu controller is delegated (LIM-ENF-4). A user who needs a finer value than the five names can set `--cpu-shares` in their own `ea-podman.json`. It is passed unchanged, applies at the next recreate, and is reported as `custom` (LIM-RES-40, LIM-RES-41). This is an advanced option and is documented as such.
 
-**cgroup v1 hosts.** Rootless podman cannot apply resource limits on cgroup v1; it ignores them with a warning. Web Apps containers are rootless, so on v1 hosts none of these limits are enforced, and the API must not report them as applied. The v1 column applies only to rootful containers. Web Apps is still allowed on such hosts, but only after the administrator explicitly acknowledges that limits are not enforced (LIM-ENF-8). The administrator can get enforcement by moving the host to cgroup v2, either by a distro that defaults to it or, on EL8, by a kernel boot parameter and a reboot. Cgroup v2 alone is not enough: the controller for each resource (memory for Memory, cpu for CPU) must also be delegated to the user’s service manager (`user@<uid>.service`). The cpu controller in particular is often not delegated, so a v2 host can enforce Memory limits and not CPU limits.
+**cgroup v1 hosts.** Rootless podman cannot apply resource limits on cgroup v1; it ignores them with a warning. Web Apps containers are rootless, so on v1 hosts none of these limits are enforced, and the API must not report them as applied. The v1 column applies only to rootful containers. Web Apps is still allowed on such hosts, but only after the administrator explicitly acknowledges that limits are not enforced (LIM-ENF-8). The administrator can get enforcement by moving the host to cgroup v2, either by a distro that defaults to it or, on EL8, by a kernel boot parameter and a reboot. Cgroup v2 alone is not enough: the controller for each resource (memory for Memory, cpu for CPU) must also be delegated to the account’s slice (`eapodman<uid>.slice`). **[TBC: open question 1]** Checks on CloudLinux 9 and 10 on cgroup v2 saw the cpu, io, memory and pids controllers delegated through the slice, but the P0-4 spike has not closed, so the cpu controller in particular may still be missing on some hosts, and a v2 host can then enforce Memory limits and not CPU limits. Moving off the user service manager does not change the v1 limitation: containers stay unenforced on cgroup v1.
 
 **CloudLinux.** On CloudLinux, account-wide limits can come from LVE instead. That is not a Web Apps limit, it does not enforce per-app limits, and it is deliberately left out of the warning in LIM-ENF-7. It should instead be covered in the public-facing documentation page that the warning links to (LIM-ENF-10).
+
+**[TBC: open question 5]** If account totals are enforced through the slice (open question 3), they could double-limit against LVE on CloudLinux. Which of the two owns the totals there is to be decided by spike P0-6. One review found that containers started from the new units are not placed in an LVE, which would mean no double-limit, but that is not yet accepted.
 
 ### App count
 
@@ -246,6 +257,18 @@ Set at a single level, no cascade.
 * **LIM-STD-1** The system shall resolve each standalone limit at a single level, with no cascade.
 * **LIM-STD-2** The API package shall install the `/var/cpanel/feature-flags/NAME` file, and the system shall treat Web Apps as available on a server only when that file is present.
 * **LIM-STD-3** The system shall treat Web Apps as available to a user only when the feature is on for that user, as set by WHM account packages and feature lists.
+
+### Open questions
+
+Not yet decided in EA4-352. Each is closed by the spike or decision named, and the requirements it affects are tagged above.
+
+1. **Slice shape and delegation** (spike P0-4; LIM-ENF-4, LIM-ENF-7). Top-level `eapodman<uid>.slice`, or a nested `ea-podman.slice` parent with root keeping its `MemoryLow` at the sum of the account floors. Whether controllers are delegated under the slice on cgroup v2, and whether the `memory_recursiveprot` clause holds for each shape. The default is top-level.
+1. **Does the floor protect** (spike P0-4; LIM-ENF-3, Soft memory paragraph). Whether `MemoryLow` on the slice protects containers under memory pressure, and whether the old floor on `user-<uid>.slice` was ever effective.
+1. **Are account totals enforced through the slice** (LIM-ENF-17, LIM-RES-20). Whether `MemoryMax` and `CPUQuota` on the slice cap the account’s containers, changing live, or the totals stay an accounting boundary as they are today. Per-container flags keep the recreate rule either way.
+1. **Do totals count builds** (LIM-RES-20, LIM-RES-21, LIM-RES-39). Builds run in the slice, so their memory counts against any slice limit. Whether the totals count them too.
+1. **CloudLinux ownership of totals** (spike P0-6; LIM-ENF-10, CloudLinux paragraph). Whether slice totals double-limit against LVE, or totals are left to LVE.
+1. **Per-container `--memory` on cgroup v2** (LIM-ENF-1). A review found `--memory` was not enforced with the new unit shape unless containers are created with `--cgroups=split`. Whether that becomes a requirement.
+1. **Swap limiting under the slice** (LIM-ENF-2). Which cgroup’s `memory.swap.max` decides whether swap can be limited.
 
 ### Acceptance criteria
 
@@ -310,7 +333,17 @@ Each criterion cites the requirements it verifies. Values match the [Examples](#
 1. **Soft memory enforcement** (LIM-ENF-1, LIM-ENF-3)
    * GIVEN an enforced host and a user with a 1024 MiB soft memory total
    * WHEN an app starts with a 512 MiB hard and 256 MiB soft memory limit
-   * THEN podman runs with `--memory=512m --memory-swap=512m --memory-reservation=256m`, and `MemoryLow` on the user’s slice is 1024 MiB.
+   * THEN podman runs with `--memory=512m --memory-swap=512m --memory-reservation=256m`, and `MemoryLow` on the account’s slice, `eapodman<uid>.slice`, is 1024 MiB. [TBC: open questions 1, 2 and 6]
+1. **Account slice** (LIM-ENF-18, LIM-ENF-19, LIM-ENF-20)
+   * GIVEN an account with a deployed app that is building another
+   * WHEN its container unit, its anchor unit and the build are inspected
+   * THEN all three are in `eapodman<uid>.slice`.
+   * GIVEN the account itself
+   * WHEN it calls the slice action
+   * THEN it is refused; run as root with a property outside the four allowed, or an invalid value, it is also refused.
+   * GIVEN a slice with persisted properties
+   * WHEN the account is removed and later a new account reuses the uid
+   * THEN `/etc/systemd/system.control/eapodman<uid>.slice.d/` is gone and the new account has no inherited limits.
 1. **CPU weight** (LIM-RES-19, LIM-RES-35, LIM-RES-36, LIM-RES-37, LIM-RES-38)
    * GIVEN a user with 0.5 CPU remaining
    * WHEN they deploy an app with 0.5 CPU and `cpu_weight` of `high`
@@ -350,7 +383,7 @@ Each criterion cites the requirements it verifies. Values match the [Examples](#
    * WHEN they deploy
    * THEN it fails with a port pool error.
 1. **Enforced host** (LIM-ENF-1, LIM-ENF-2, LIM-ENF-4, LIM-ENF-9)
-   * GIVEN cgroup v2 with the cpu and memory controllers delegated to the user’s service manager
+   * GIVEN cgroup v2 with the cpu and memory controllers delegated to the account’s slice [TBC: open question 1]
    * WHEN an app container starts with 512 MiB and 0.5 CPU
    * THEN podman runs with `--memory=512m --memory-swap=512m --cpus=0.5 --cpu-shares=1024` (no weight was given, so `normal`), and the API reports hard memory, soft memory and CPU as enforced.
 1. **No swap accounting** (LIM-ENF-2)
@@ -450,7 +483,8 @@ after:  nothing deployed; the WHM warning (LIM-ENF-7) links to the documentation
 
 ### Constraints
 
-* A resource’s limits are enforced only on cgroup v2 with its controller (memory or cpu) delegated to the user’s service manager, and soft memory also needs `memory_recursiveprot` on the cgroup2 mount (LIM-ENF-4). Web Apps containers are rootless, and rootless podman ignores limits on cgroup v1.
+* A resource’s limits are enforced only on cgroup v2 with its controller (memory or cpu) delegated to the account’s slice, and soft memory also needs `memory_recursiveprot` on the cgroup2 mount (LIM-ENF-4, to be confirmed under open question 1). Web Apps containers are rootless, and rootless podman ignores limits on cgroup v1.
+* An account’s containers, anchor and builds run in `eapodman<uid>.slice`, and only root sets its properties (LIM-ENF-18, LIM-ENF-19).
 * Usage is the sum of configured per-app settings, never measured consumption (LIM-RES-9).
 * Every app has a CPU setting, a CPU weight and a Memory setting. There is no fallback for one without (LIM-RES-8).
 * CPU has a hard limit and a weight. Memory has hard and soft. The API accepts one of five fixed weights, a user may set any other value in their own `ea-podman.json`, and a weight is not counted against a total and ranks only a user’s own apps and their build container (LIM-RES-19, LIM-RES-35, LIM-RES-37, LIM-RES-41). Every limit value is positive and a soft memory limit never exceeds its hard limit (LIM-RES-17, LIM-RES-18).
